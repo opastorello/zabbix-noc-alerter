@@ -138,16 +138,18 @@ const popEls = {};
 const popSaved = []; // chrome.storage.local.set do popup (visao salva)
 function fakeEl() { return { innerHTML: '', textContent: '', value: '', style: {}, dataset: {}, className: '', classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null, setAttribute() {}, getAttribute: () => null }; }
 const popEl = (id) => popEls[id] || (popEls[id] = fakeEl());
+// os 5 contadores da barra de severidade (popup.html: .stats-row .stat com data-sev)
+const popStats = ['5', '4', '3', '2', 'info'].map(sev => ({ ...fakeEl(), dataset: { sev } }));
 const popSandbox = {
   console, setTimeout, clearTimeout, setInterval: () => 0, navigator: { language: 'pt-BR' },
-  document: { addEventListener() {}, getElementById: popEl, querySelector: popEl, querySelectorAll: () => [], documentElement: {},
+  document: { addEventListener() {}, getElementById: popEl, querySelector: popEl, querySelectorAll: (sel) => sel === '.stats-row .stat' ? popStats : [], documentElement: {},
     // esc() usa div.textContent -> innerHTML; o navegador serializa texto escapando so & < > (e nbsp)
     createElement: () => { let txt = ''; return { set textContent(v) { txt = String(v); }, get innerHTML() { return txt.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '&nbsp;'); } }; } },
   chrome: { runtime: { sendMessage() {}, getManifest: () => ({ version: '0.0.0' }), openOptionsPage() {} }, storage: { local: { get() {}, set(o) { popSaved.push(JSON.parse(JSON.stringify(o))); } } } },
 };
 vm.createContext(popSandbox);
 vm.runInContext(i18nSrc, popSandbox, { filename: 'i18n.js' });
-vm.runInContext(popupSrc + '\n;globalThis.__pop = { setDisp: (c) => { disp = displayOpts(c); }, getSevFilter: () => sevFilter, setSevFilter: (v) => { sevFilter = v; } };', popSandbox, { filename: 'popup.js' });
+vm.runInContext(popupSrc + '\n;globalThis.__pop = { setDisp: (c) => { disp = displayOpts(c); }, getSevFilter: () => sevFilter, setSevFilter: (v) => { sevFilter = v; }, setCfg: (c) => { cfg = c; } };', popSandbox, { filename: 'popup.js' });
 // HTML da linha de UM problema com estas opcoes de exibicao (config parcial; o resto no padrao)
 function popRow(p, c) {
   try { popSandbox.__pop.setDisp(c || {}); popSandbox.renderList([p], false, 'none'); return popEl('list').innerHTML; }
@@ -1252,6 +1254,43 @@ function P(ev, sev, x = {}) { return { eventid: String(ev), objectid: 't' + ev, 
     popSandbox.__pop.setDisp({}); popSandbox.applyDisplay();
     eq(popEl('.stats-row').style.display, '', 'contadores ligados (padrao): a barra aparece');
   } catch (e) { assert(false, 'applyDisplay: ' + e.message); }
+
+  console.log('\n--- Contadores abaixo da severidade minima somem (GitHub #31) ---');
+  // a severidade minima corta no servidor e no cliente: abaixo dela o contador e zero por construcao
+  const shownSevs = () => popStats.filter(s => s.style.display !== 'none').map(s => s.dataset.sev);
+  const zeroSev = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0, 0: 0 };
+  try {
+    popSandbox.__pop.setSevFilter(null);
+    popSandbox.__pop.setCfg({ minSeverity: 4 }); popSandbox.setCounts(zeroSev);
+    eq(shownSevs(), ['5', '4'], 'minimo High (padrao): so DIS e HIGH na barra (AVG/WARN/INFO seriam sempre 0)');
+    popSandbox.__pop.setCfg({ minSeverity: 2 }); popSandbox.setCounts(zeroSev);
+    eq(shownSevs(), ['5', '4', '3', '2'], 'minimo Warning (o caso do issue): some so o INFO');
+    popSandbox.__pop.setCfg({ minSeverity: 1 }); popSandbox.setCounts(zeroSev);
+    eq(shownSevs(), ['5', '4', '3', '2', 'info'], 'minimo Information: INFO fica (conta sev 1 e 0, e a 1 ainda passa)');
+    popSandbox.__pop.setCfg({ minSeverity: 0 }); popSandbox.setCounts(zeroSev);
+    eq(shownSevs(), ['5', '4', '3', '2', 'info'], 'minimo Not classified: os 5 de volta (visual de antes)');
+    popSandbox.__pop.setCfg({}); popSandbox.setCounts(zeroSev);
+    eq(shownSevs(), ['5', '4', '3', '2', 'info'], 'config ainda nao carregada: nao esconde nada');
+    // lista reaproveitada (carry-forward de instancia em backoff logo apos subir o minimo) ainda tem um WARN
+    popSandbox.__pop.setCfg({ minSeverity: 4 }); popSandbox.setCounts({ ...zeroSev, 2: 1 });
+    eq(shownSevs(), ['5', '4', '2'], 'contador com problema na lista nunca some, mesmo abaixo do minimo');
+    eq(popEl('cWarn').textContent, 1, '...e mostra a contagem certa');
+    // filtro salvo numa severidade que agora sumiu: sem o contador nao ha como desclicar
+    popSaved.length = 0;
+    popSandbox.__pop.setSevFilter(2);
+    popSandbox.__pop.setCfg({ minSeverity: 4 }); popSandbox.setCounts(zeroSev);
+    eq(popSandbox.__pop.getSevFilter(), null, 'filtro salvo em WARN com minimo High: limpo (a lista ficaria vazia sem explicacao)');
+    const lastView31 = popSaved.length ? popSaved[popSaved.length - 1].popupView : null;
+    eq(lastView31 ? lastView31.sevFilter : 'visao nao salva', null, '...limpo tambem na visao salva');
+    popSandbox.__pop.setSevFilter('info');
+    popSandbox.__pop.setCfg({ minSeverity: 2 }); popSandbox.setCounts(zeroSev);
+    eq(popSandbox.__pop.getSevFilter(), null, 'filtro salvo em INFO com minimo Warning: limpo');
+    popSandbox.__pop.setSevFilter(4); popSaved.length = 0;
+    popSandbox.__pop.setCfg({ minSeverity: 4 }); popSandbox.setCounts(zeroSev);
+    eq(popSandbox.__pop.getSevFilter(), 4, 'filtro em severidade visivel (HIGH com minimo High): fica, mesmo com contagem 0');
+    eq(popSaved.length, 0, '...e nao regrava a visao a cada render');
+    popSandbox.__pop.setSevFilter(null); popSandbox.__pop.setCfg({});
+  } catch (e) { assert(false, 'setCounts: ' + e.message); }
 
   console.log('\n--- Exibicao: conteudo da notificacao (opdata e botoes desligaveis) ---');
   eq([DEF.notifOpdata, DEF.notifButtons], [true, true], 'padroes = notificacao de antes (com opdata e botoes)');
