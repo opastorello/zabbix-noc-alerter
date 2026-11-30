@@ -290,11 +290,24 @@ function renderEmptyState() {
 }
 
 function setCounts(bySev) {
-  document.getElementById('cDis').textContent = bySev[5] || 0;
-  document.getElementById('cHigh').textContent = bySev[4] || 0;
-  document.getElementById('cAvg').textContent = bySev[3] || 0;
-  document.getElementById('cWarn').textContent = bySev[2] || 0;
-  document.getElementById('cInfo').textContent = (bySev[1] || 0) + (bySev[0] || 0);
+  const n = { 5: bySev[5] || 0, 4: bySev[4] || 0, 3: bySev[3] || 0, 2: bySev[2] || 0, info: (bySev[1] || 0) + (bySev[0] || 0) };
+  document.getElementById('cDis').textContent = n[5];
+  document.getElementById('cHigh').textContent = n[4];
+  document.getElementById('cAvg').textContent = n[3];
+  document.getElementById('cWarn').textContent = n[2];
+  document.getElementById('cInfo').textContent = n.info;
+  // A severidade minima corta no servidor e no cliente: abaixo dela o contador e zero por construcao
+  // e so ocupa espaco (GitHub #31). Some, e os outros esticam (flex:1). Contador com problema na
+  // lista nunca some (lista reaproveitada de instancia em backoff logo apos subir o minimo).
+  const min = Number(cfg.minSeverity) || 0;
+  document.querySelectorAll('.stats-row .stat').forEach(s => {
+    const key = s.dataset.sev; // '5'..'2' | 'info' (o INFO conta sev 1 e 0: some quando o 1 nao passa)
+    const hide = (key === 'info' ? 1 : Number(key)) < min && !n[key];
+    s.style.display = hide ? 'none' : '';
+    // filtro salvo numa severidade que sumiu: sem o contador nao ha como desclicar e a lista ficaria
+    // vazia sem explicacao (mesma regra do applyDisplay)
+    if (hide && sevFilter === (key === 'info' ? 'info' : Number(key))) { sevFilter = null; saveView(); }
+  });
 }
 
 function renderList(problems, filtered, groupBy) {

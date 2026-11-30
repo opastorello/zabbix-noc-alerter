@@ -7,6 +7,15 @@ in `manifest.json`.
 
 ## [Unreleased]
 
+### Changed
+- The popup's severity counters now hide the severities below the "Minimum
+  severity" setting, since those can never count anything, and the remaining
+  counters stretch to fill the row (GitHub #31). With the default minimum
+  (High) the row shows only DIS and HIGH. A counter that still has problems
+  in the list is never hidden, and a saved severity filter on a counter that
+  disappeared is cleared instead of leaving the list filtered with no way to
+  undo it.
+
 ## [0.6.0]
 
 ### Added
